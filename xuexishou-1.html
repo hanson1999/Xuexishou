@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>学习兽养成计划</title>
+  <style>
+    body {
+      font-family: "微软雅黑", sans-serif;
+      background: #f0f8ff;
+      padding: 20px;
+      max-width: 800px;
+      margin: 0 auto;
+    }
+    h1 {
+      text-align: center;
+      color: #2c3e50;
+    }
+
+    /* 学习兽容器 */
+    #pet-container {
+      text-align: center;
+      margin: 20px 0;
+    }
+
+    @keyframes float {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-10px); }
+    }
+
+    #pet {
+      width: 180px;
+      animation: float 3s ease-in-out infinite;
+      transition: transform 0.3s, filter 0.3s;
+    }
+
+    .task {
+      background: white;
+      padding: 12px;
+      margin: 10px 0;
+      border-radius: 8px;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .timer {
+      font-weight: bold;
+      color: #e74c3c;
+    }
+    button {
+      margin: 5px;
+      padding: 8px 12px;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    #add-task {
+      background: #3498db;
+      color: white;
+    }
+    .complete {
+      background: #2ecc71;
+      color: white;
+    }
+    .start {
+      background: #f39c12;
+      color: white;
+    }
+    .celebration {
+      text-align: center;
+      font-size: 24px;
+      color: gold;
+      animation: bounce 1s infinite alternate;
+    }
+    @keyframes bounce {
+      from { transform: translateY(0); }
+      to { transform: translateY(-20px); }
+    }
+    input, textarea {
+      width: 100%;
+      padding: 8px;
+      margin: 5px 0;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+
+<h1>🐯 学习兽养成计划</h1>
+
+<div id="pet-container">
+  <img 
+    id="pet" 
+    src="https://wanx.alicdn.com/wanx/1766715090618390946/text_to_image_lite_v2/7388d91de48d452688c30e54e427db8e_0_visibleWatermark.png"
+    alt="学习兽"
+  />
+</div>
+
+<div id="controls">
+  <input type="text" id="task-name" placeholder="任务名称，例如：刷牙洗脸" />
+  <input type="number" id="task-minutes" placeholder="多少分钟内完成？" min="1" value="10" />
+  <button id="add-task">➕ 添加任务</button>
+</div>
+
+<div id="task-list"></div>
+
+<div id="celebration" class="celebration" style="display:none;">🎉 全部完成！学习兽打败了拖延怪兽！</div>
+
+<script>
+  // === 音效配置 ===
+  const alarmSounds = [
+    'https://assets.mixkit.co/sfx/preview/mixkit-winning-chimes-2015.mp3',        // 胜利音效
+    'https://assets.mixkit.co/sfx/preview/mixkit-unlock-game-notification-253.mp3', // 解锁提示
+    'https://assets.mixkit.co/sfx/preview/mixkit-funny-cartoon-tones-2257.mp3',   // 卡通叮咚
+    'https://assets.mixkit.co/sfx/preview/mixkit-service-bell-double-ring-1296.mp3' // 服务铃声
+  ];
+
+  function playRandomAlarm() {
+    const randomUrl = alarmSounds[Math.floor(Math.random() * alarmSounds.length)];
+    const audio = new Audio(randomUrl);
+    audio.volume = 0.7; // 音量 70%
+    audio.play().catch(e => {
+      console.warn('音频播放失败（可能是浏览器阻止自动播放）:', e);
+    });
+  }
+
+  // === 原有逻辑 ===
+  let petState = 'happy';
+  const petElement = document.getElementById('pet');
+  let tasks = JSON.parse(localStorage.getItem('tasks')) || [];
+
+  function saveTasks() {
+    const cleanTasks = tasks.map(t => ({
+      name: t.name,
+      minutes: t.minutes,
+      completed: t.completed,
+      timeLeft: t.timeLeft,
+      isRunning: !!t.timerId
+    }));
+    localStorage.setItem('tasks', JSON.stringify(cleanTasks));
+  }
+
+  function loadTasksFromStorage() {
+    const saved = JSON.parse(localStorage.getItem('tasks')) || [];
+    tasks = saved.map(t => {
+      return {
+        name: t.name,
+        minutes: t.minutes,
+        completed: t.completed,
+        timeLeft: t.timeLeft ?? t.minutes * 60,
+        timerId: null,
+        isRunning: t.isRunning || false
+      };
+    });
+  }
+
+  function updatePet() {
+    const incomplete = tasks.filter(t => !t.completed).length;
+    if (incomplete === 0 && tasks.length > 0) {
+      petElement.style.transform = 'scale(1.2)';
+      petElement.style.filter = 'drop-shadow(0 0 12px gold)';
+      document.getElementById('celebration').style.display = 'block';
+    } else if (incomplete > tasks.length / 2) {
+      petElement.style.transform = 'scale(0.95)';
+      petElement.style.filter = 'grayscale(70%) brightness(85%)';
+      document.getElementById('celebration').style.display = 'none';
+    } else {
+      petElement.style.transform = 'scale(1)';
+      petElement.style.filter = 'none';
+      document.getElementById('celebration').style.display = 'none';
+    }
+  }
+
+  function startTimer(task) {
+    if (task.timerId || task.completed) return;
+
+    task.isRunning = true;
+    task.timerId = setInterval(() => {
+      task.timeLeft--;
+      renderTasks();
+      if (task.timeLeft <= 0) {
+        clearInterval(task.timerId);
+        task.timerId = null;
+        task.isRunning = false;
+        if (!task.completed) {
+          alert('⏰ 时间到啦！快去完成「' + task.name + '」吧！');
+          playRandomAlarm(); // ← 播放随机在线音效
+        }
+      }
+    }, 1000);
+  }
+
+  function renderTasks() {
+    const list = document.getElementById('task-list');
+    list.innerHTML = '';
+    tasks.forEach((task, index) => {
+      const div = document.createElement('div');
+      div.className = 'task';
+
+      const timeStr = task.timeLeft >= 0 
+        ? Math.floor(task.timeLeft / 60) + '分' + (task.timeLeft % 60) + '秒'
+        : '超时';
+
+      const showStartBtn = !task.completed && !task.isRunning;
+      const startBtnHtml = showStartBtn 
+        ? `<button class="start" onclick="startTask(${index})">▶️ 开始</button>`
+        : '';
+
+      div.innerHTML = `
+        <div>
+          <span>${task.name} ${task.completed ? '✅' : ''}</span>
+          <div class="timer">${task.completed ? '' : timeStr}</div>
+        </div>
+        <div>
+          ${startBtnHtml}
+          <button class="complete" onclick="completeTask(${index})">
+            ${task.completed ? '撤销' : '完成'}
+          </button>
+          <button onclick="deleteTask(${index})">🗑️</button>
+        </div>
+      `;
+      list.appendChild(div);
+    });
+    updatePet();
+  }
+
+  window.startTask = function(index) {
+    startTimer(tasks[index]);
+    saveTasks();
+    renderTasks();
+  };
+
+  window.completeTask = function(index) {
+    const task = tasks[index];
+    task.completed = !task.completed;
+    if (task.completed) {
+      if (task.timerId) clearInterval(task.timerId);
+      task.timerId = null;
+      task.isRunning = false;
+    } else {
+      task.timeLeft = task.minutes * 60;
+    }
+    saveTasks();
+    renderTasks();
+  };
+
+  window.deleteTask = function(index) {
+    const task = tasks[index];
+    if (task.timerId) clearInterval(task.timerId);
+    tasks.splice(index, 1);
+    saveTasks();
+    renderTasks();
+  };
+
+  document.getElementById('add-task').addEventListener('click', () => {
+    const name = document.getElementById('task-name').value.trim();
+    const minutes = parseInt(document.getElementById('task-minutes').value);
+    if (!name || !minutes || minutes <= 0) {
+      return alert('请输入有效的任务名称和分钟数（至少1分钟）！');
+    }
+
+    tasks.push({
+      name,
+      minutes,
+      completed: false,
+      timeLeft: minutes * 60,
+      timerId: null,
+      isRunning: false
+    });
+    saveTasks();
+    renderTasks();
+    document.getElementById('task-name').value = '';
+    document.getElementById('task-minutes').value = 10;
+  });
+
+  // 初始化
+  loadTasksFromStorage();
+  renderTasks();
+</script>
+
+</body>
+</html>
